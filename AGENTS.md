@@ -94,7 +94,8 @@ Change one, change the other in the same PR.
   validator in `schemas/src/validation.ts` pinned to the TS type at compile
   time. Adding a field to a type without adding it to the validator fails
   `tsc`, and vice versa. Writes go through `validateXWrite(...)` at the write
-  boundary and callable input through `validateXPayload(...)`; follow the
+  boundary and callable input through `validateXPayload(...)` /
+  `validateXRequest(...)`; follow the
   patterns in `schemas/README.md`.
 - **Runtime secrets.** `functions/.env.example`, the secret check in
   `.github/workflows/deploy-firebase.yml` and the list in `docs/deployment.md`
@@ -119,6 +120,13 @@ Change one, change the other in the same PR.
   directly. If test-mode admin reads fail with "insufficient permissions",
   check that trigger is deployed and the two rosters match before debugging
   rules.
+- **One rules file, two behaviours.** `firestore.rules` is deployed unchanged
+  to both databases, and `isTestDatabase()` lets a rule tell them apart. The
+  `createTestData` capability (`canSeedTestData()`) lets `program_staff`,
+  `program_admin` and `full_admin` create and delete families, campers and
+  registrations from the browser in `lyf-v2-test` only; the same writes in
+  `lyf-v2` stay `full_admin` only. Do not widen a rule for the test database
+  without that guard.
 - **`remainingSpots` goes negative in production.** Over-cap admissions are
   normal: live `camps/{year}` documents carry negative per-track counts, and
   older years store `remainingSpots` as a bare number rather than a
@@ -141,8 +149,8 @@ Change one, change the other in the same PR.
   client never sends a price. The close date is enforced both in the website
   and in `createRegistrationSession` (bypass list), so a direct call cannot
   skip it.
-- **Camp years are data, not code.** Dates, fees, caps, images and display
-  toggles come from `camps/{year}` and `config/site` (see "Camp year
+- **Camp years are data, not code.** Dates, fees, caps, images, the
+  Mailchimp audience (`mailchimpListId`) and display toggles come from `camps/{year}` and `config/site` (see "Camp year
   rollover" in `docs/admin-runbook.md`). Do not reintroduce hardcoded years or dates; the
   only remaining code-edited copy is the long notice text in `InfoStep.tsx`.
 
@@ -157,12 +165,18 @@ Each workspace has its own conventions; match the file you are in.
   rules, so `yarn workspace functions lint` catches correctness problems but
   **not** style drift — copy the surrounding code. The workspace is **not**
   prettier-clean and must never be prettier-formatted.
-- **`website/`, `schemas/`, `scripts/`, `small-group-pairing/`** have a
-  `.prettierrc` (2 spaces, **no semicolons**; `scripts` and
-  `small-group-pairing` also `bracketSpacing: false`). Format only the files
-  you change, with that workspace's `.prettierrc`.
+- **Everything else** follows the single root `.prettierrc` (2 spaces, **no
+  semicolons**, `es5` trailing commas; an override gives `scripts/` and
+  `small-group-pairing/` `bracketSpacing: false`). There are no per-workspace
+  Prettier configs. `website/`, `schemas/`, `small-group-pairing/` and
+  `firestore-rules-tests/` are still listed in `.prettierignore` as "not
+  formatted yet", so `yarn format:check` and the pre-commit hook skip them:
+  write new code there in the root style by hand, and do not reformat
+  existing files as a side effect (each area gets formatted in its own PR,
+  which also removes its `.prettierignore` line).
 - TypeScript is strict in `functions/`. The website has every `strict`-family
-  flag on except `strictNullChecks` (status and the ratchet plan in
+  flag on except `strictNullChecks` and `strictPropertyInitialization`, which
+  depends on it (status and the ratchet plan in
   `docs/website-strict-mode.md`); CI type-checks and lints it, so keep both
   clean. Avoid `any` in new code (`no-explicit-any` warns and the inventory
   in that doc is at zero).
@@ -177,9 +191,12 @@ Each workspace has its own conventions; match the file you are in.
 - Firestore writes: build the object, wrap it in the matching
   `validate...Write`, then `set`/`update`. Use `FieldValue` sentinels for
   timestamps and array ops rather than client-computed values.
-- Cloud Functions: callables use `callableOptions` from `utils/auth.ts`,
-  translate `SchemaValidationError` into `HttpsError("invalid-argument")`,
-  log with the Functions logger and report unexpected errors to Sentry and
+- Cloud Functions: public callables (the two session creators) use
+  `callableOptions` from `utils/auth.ts`; dashboard-only callables use
+  `adminCallableOptions`, which limits CORS to the site's own origins, and
+  still gate on `assertAdmin`. Parse input with `parseCallablePayload` from
+  `utils/validate.ts`, which turns a `SchemaValidationError` into
+  `HttpsError("invalid-argument")`. Log with the Functions logger and report unexpected errors to Sentry and
   the error Slack channel as the existing handlers do. Tests live under
   `functions/test/unit/` (never under `src/`, which is the deploy bundle) and
   use `fakeFirestore.ts` instead of the emulator.
@@ -195,8 +212,8 @@ Each workspace has its own conventions; match the file you are in.
 
 - Unit tests are required for pricing, capacity, window, validation and
   auth logic (`functions/test/unit/`, `schemas/test/`).
-- Website pure modules (the registration reducer and session cache, exports,
-  CSV, CSP, camp-time helpers) have jest tests in `website/test/unit/`
+- Website pure modules (the registration reducer, session cache and utils,
+  camper registrations, exports, CSV, CSP, camp-time helpers) have jest tests in `website/test/unit/`
   (ts-jest via `tsconfig.test.json`, same `@components/` style aliases). There
   is no component test harness (no jsdom or testing-library), so describe
   manual verification of UI changes in the PR, and in which mode.
@@ -207,7 +224,10 @@ Each workspace has its own conventions; match the file you are in.
   before pushing.
 - Any change to `firestore.rules`, `ROLE_CAPABILITIES` or the collections
   they guard needs the rules suite run against the emulator and, usually, a
-  new case in `firestore-rules-tests/rules.test.ts`.
+  new case in `firestore-rules-tests/rules.test.ts`. The emulator applies
+  loaded rules to the default database only; a named database is wide open
+  until rules are PUT for it, which the suite does for `lyf-v2-test`. Do the
+  same for any other named database you test, or every case passes.
 - `yarn typecheck` at the root is the cheapest full gate and mirrors CI.
 
 ## CI and deployment
