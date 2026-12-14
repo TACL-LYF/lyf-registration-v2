@@ -34,7 +34,7 @@
     "@nivo/pie": "^0.99.0",
     "@nodeguy/server-date": "^5.1.0",
     "@react-spring/web": "^9.5.5",
-    "@sentry/gatsby": "^10.36.0",
+    "@sentry/gatsby": "^11.27.0",
     "@stripe/stripe-js": "^3.5.0",
     "@use-gesture/react": "^10.3.1",
     "country-list": "^2.3.0",
